@@ -6,8 +6,9 @@ require 'json'
 
 module Truelist
   class Client
-    def initialize(api_key: nil, **options)
+    def initialize(api_key: nil, form_api_key: nil, **options)
       @api_key = api_key
+      @form_api_key = form_api_key
       @base_url = options[:base_url]
       @timeout = options[:timeout]
       @max_retries = options[:max_retries]
@@ -30,7 +31,7 @@ module Truelist
       uri = URI("#{base_url}/api/v1/form_verify")
       body = JSON.generate(email: email)
 
-      response = request_with_retries(:post, uri, body)
+      response = request_with_retries(:post, uri, body, auth_key: form_api_key)
       parse_validation_response(email, response)
     rescue Truelist::AuthenticationError
       raise
@@ -43,29 +44,22 @@ module Truelist
 
       response = request_with_retries(:get, uri)
       parse_account_response(response)
+    rescue Truelist::AuthenticationError
+      raise
+    rescue StandardError
+      raise if raise_on_error?
+
+      nil
     end
 
     private
 
-    def config
-      Truelist.configuration
-    end
-
-    def api_key
-      @api_key || config.api_key!
-    end
-
-    def base_url
-      @base_url || config.base_url
-    end
-
-    def timeout
-      @timeout || config.timeout
-    end
-
-    def max_retries
-      @max_retries || config.max_retries
-    end
+    def config = Truelist.configuration
+    def api_key = @api_key || config.api_key!
+    def form_api_key = @form_api_key || config.form_api_key!
+    def base_url = @base_url || config.base_url
+    def timeout = @timeout || config.timeout
+    def max_retries = @max_retries || config.max_retries
 
     def raise_on_error?
       return @raise_on_error unless @raise_on_error.nil?
@@ -73,20 +67,17 @@ module Truelist
       config.raise_on_error
     end
 
-    def request_with_retries(method, uri, body = nil)
+    def request_with_retries(method, uri, body = nil, auth_key: nil)
       retries = 0
+      key = auth_key || api_key
 
       loop do
-        response = perform_request(method, uri, body)
-        status = response.code.to_i
+        response = perform_request(method, uri, body, auth_key: key)
+        check_authentication!(response)
 
-        if status == 401
-          raise Truelist::AuthenticationError, 'Invalid API key. Check your Truelist API key configuration.'
-        end
+        return response if response.code.to_i < 429 || retries >= max_retries
 
-        return response if status < 429 || retries >= max_retries
-
-        if retryable_status?(status)
+        if retryable_status?(response.code.to_i)
           retries += 1
           sleep(backoff_delay(retries))
           next
@@ -94,6 +85,12 @@ module Truelist
 
         return response
       end
+    end
+
+    def check_authentication!(response)
+      return unless response.code.to_i == 401
+
+      raise Truelist::AuthenticationError, 'Invalid API key. Check your Truelist API key configuration.'
     end
 
     def retryable_status?(status)
@@ -104,10 +101,10 @@ module Truelist
       (2**retry_count) * 0.1
     end
 
-    def perform_request(method, uri, body = nil)
+    def perform_request(method, uri, body = nil, auth_key: nil)
       http = build_http(uri)
 
-      request = build_request(method, uri, body)
+      request = build_request(method, uri, body, auth_key: auth_key || api_key)
       http.request(request)
     end
 
@@ -119,13 +116,13 @@ module Truelist
       http
     end
 
-    def build_request(method, uri, body = nil)
+    def build_request(method, uri, body = nil, auth_key: nil)
       request = case method
                 when :get then Net::HTTP::Get.new(uri)
                 when :post then Net::HTTP::Post.new(uri)
                 end
 
-      request['Authorization'] = "Bearer #{api_key}"
+      request['Authorization'] = "Bearer #{auth_key || api_key}"
       request['Content-Type'] = 'application/json'
       request['Accept'] = 'application/json'
       request['User-Agent'] = "truelist-ruby/#{Truelist::VERSION}"

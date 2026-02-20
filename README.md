@@ -59,11 +59,24 @@ result.free_email? # => true
 
 ### Form validation (frontend endpoint)
 
-For form-based validation with different rate limits (60 req/min):
+For form-based validation with different rate limits (60 req/min). This endpoint uses a separate "form API key" that is safe to expose in browser-side code:
 
 ```ruby
+# Configure a form-specific API key
+Truelist.configure do |config|
+  config.api_key = "your-server-api-key"
+  config.form_api_key = "your-form-api-key"  # defaults to ENV["TRUELIST_FORM_API_KEY"]
+end
+
 result = client.form_validate("user@example.com")
 result.valid?  # => true
+```
+
+If `form_api_key` is not set, `form_validate` falls back to the regular `api_key`. You can also pass it per-client:
+
+```ruby
+client = Truelist::Client.new(form_api_key: "your-form-api-key")
+result = client.form_validate("user@example.com")
 ```
 
 ### Account info
@@ -74,6 +87,8 @@ account.email    # => "you@company.com"
 account.plan     # => "Pro"
 account.credits  # => 9542
 ```
+
+The `account` method respects `raise_on_error`. When disabled (default), transient errors (429, 5xx, timeouts) return `nil` instead of raising. Authentication errors (401) always raise regardless of this setting.
 
 ### Shortcut methods
 
@@ -91,6 +106,12 @@ Truelist.configure do |config|
   # Your Truelist API key (required).
   # Defaults to ENV["TRUELIST_API_KEY"].
   config.api_key = ENV["TRUELIST_API_KEY"]
+
+  # Your Truelist form API key (optional).
+  # Used by form_validate for browser-safe validation.
+  # Falls back to api_key if not set.
+  # Defaults to ENV["TRUELIST_FORM_API_KEY"].
+  config.form_api_key = ENV["TRUELIST_FORM_API_KEY"]
 
   # API base URL. Change only for testing or proxying.
   config.base_url = "https://api.truelist.io"
@@ -113,6 +134,7 @@ You can also pass configuration per-client:
 ```ruby
 client = Truelist::Client.new(
   api_key: "different-key",
+  form_api_key: "different-form-key",
   base_url: "https://custom.api.com",
   timeout: 30,
   max_retries: 5
@@ -172,6 +194,9 @@ The `Truelist::Result` is a frozen data object with the following attributes:
 | Method | Returns true when |
 |--------|-------------------|
 | `valid?` | State is `"valid"` |
+| `valid?(allow_risky: true)` | State is `"valid"` or `"risky"` |
+| `deliverable?` | State is `"valid"` or `"risky"` (alias for `valid?(allow_risky: true)`) |
+| `deliverable?(allow_risky: false)` | State is `"valid"` only |
 | `invalid?` | State is `"invalid"` |
 | `risky?` | State is `"risky"` |
 | `unknown?` | State is `"unknown"` |
@@ -217,6 +242,13 @@ require "webmock/rspec"
 RSpec.configure do |config|
   config.before do
     stub_request(:post, "https://api.truelist.io/api/v1/verify")
+      .to_return(
+        status: 200,
+        body: { state: "valid", sub_state: "ok" }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+    stub_request(:post, "https://api.truelist.io/api/v1/form_verify")
       .to_return(
         status: 200,
         body: { state: "valid", sub_state: "ok" }.to_json,

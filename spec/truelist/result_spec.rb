@@ -21,6 +21,50 @@ RSpec.describe Truelist::Result do
       result = described_class.new(email: 'user@example.com', state: 'unknown')
       expect(result.valid?).to be(false)
     end
+
+    context 'with allow_risky: true' do
+      it 'returns true when state is valid' do
+        result = described_class.new(email: 'user@example.com', state: 'valid')
+        expect(result.valid?(allow_risky: true)).to be(true)
+      end
+
+      it 'returns true when state is risky' do
+        result = described_class.new(email: 'user@example.com', state: 'risky')
+        expect(result.valid?(allow_risky: true)).to be(true)
+      end
+
+      it 'returns false when state is invalid' do
+        result = described_class.new(email: 'bad@example.com', state: 'invalid')
+        expect(result.valid?(allow_risky: true)).to be(false)
+      end
+
+      it 'returns false when state is unknown' do
+        result = described_class.new(email: 'user@example.com', state: 'unknown')
+        expect(result.valid?(allow_risky: true)).to be(false)
+      end
+    end
+  end
+
+  describe '#deliverable?' do
+    it 'returns true when state is valid' do
+      result = described_class.new(email: 'user@example.com', state: 'valid')
+      expect(result.deliverable?).to be(true)
+    end
+
+    it 'returns true when state is risky (allows risky by default)' do
+      result = described_class.new(email: 'user@example.com', state: 'risky')
+      expect(result.deliverable?).to be(true)
+    end
+
+    it 'returns false when state is invalid' do
+      result = described_class.new(email: 'bad@example.com', state: 'invalid')
+      expect(result.deliverable?).to be(false)
+    end
+
+    it 'returns false for risky when allow_risky is false' do
+      result = described_class.new(email: 'user@example.com', state: 'risky')
+      expect(result.deliverable?(allow_risky: false)).to be(false)
+    end
   end
 
   describe '#invalid?' do

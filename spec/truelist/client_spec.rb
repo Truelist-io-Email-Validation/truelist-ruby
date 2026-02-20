@@ -100,38 +100,176 @@ RSpec.describe Truelist::Client do
   end
 
   describe '#form_validate' do
-    before do
-      stub_request(:post, form_verify_url)
-        .with(
-          body: { email: 'user@example.com' }.to_json,
-          headers: { 'Authorization' => 'Bearer test_api_key' }
-        )
-        .to_return(status: 200, body: valid_response)
+    context 'with default api_key (no form_api_key configured)' do
+      before do
+        stub_request(:post, form_verify_url)
+          .with(
+            body: { email: 'user@example.com' }.to_json,
+            headers: { 'Authorization' => 'Bearer test_api_key' }
+          )
+          .to_return(status: 200, body: valid_response)
+      end
+
+      it 'falls back to api_key when form_api_key is not set' do
+        result = client.form_validate('user@example.com')
+
+        expect(result).to be_a(Truelist::Result)
+        expect(result.state).to eq('valid')
+        expect(result.valid?).to be(true)
+      end
     end
 
-    it 'returns a valid result from the form endpoint' do
-      result = client.form_validate('user@example.com')
+    context 'with form_api_key configured globally' do
+      before do
+        Truelist.configure { |c| c.form_api_key = 'test_form_key' }
 
-      expect(result).to be_a(Truelist::Result)
-      expect(result.state).to eq('valid')
-      expect(result.valid?).to be(true)
+        stub_request(:post, form_verify_url)
+          .with(
+            body: { email: 'user@example.com' }.to_json,
+            headers: { 'Authorization' => 'Bearer test_form_key' }
+          )
+          .to_return(status: 200, body: valid_response)
+      end
+
+      it 'uses the form_api_key from configuration' do
+        result = client.form_validate('user@example.com')
+
+        expect(result).to be_a(Truelist::Result)
+        expect(result.state).to eq('valid')
+      end
+    end
+
+    context 'with form_api_key passed to constructor' do
+      let(:form_client) { described_class.new(form_api_key: 'instance_form_key') }
+
+      before do
+        stub_request(:post, form_verify_url)
+          .with(
+            body: { email: 'user@example.com' }.to_json,
+            headers: { 'Authorization' => 'Bearer instance_form_key' }
+          )
+          .to_return(status: 200, body: valid_response)
+      end
+
+      it 'uses the per-instance form_api_key' do
+        result = form_client.form_validate('user@example.com')
+
+        expect(result).to be_a(Truelist::Result)
+        expect(result.state).to eq('valid')
+      end
+    end
+
+    context 'with an invalid email' do
+      before do
+        stub_request(:post, form_verify_url)
+          .to_return(status: 200, body: invalid_response)
+      end
+
+      it 'returns an invalid result' do
+        result = client.form_validate('bad@example.com')
+
+        expect(result.state).to eq('invalid')
+        expect(result.invalid?).to be(true)
+      end
+    end
+
+    context 'with error responses' do
+      it 'raises AuthenticationError on 401' do
+        stub_request(:post, form_verify_url)
+          .to_return(status: 401, body: 'Unauthorized')
+
+        expect { client.form_validate('user@example.com') }.to raise_error(Truelist::AuthenticationError)
+      end
+
+      it 'returns unknown with error flag on timeout' do
+        stub_request(:post, form_verify_url).to_timeout
+
+        result = client.form_validate('user@example.com')
+
+        expect(result.unknown?).to be(true)
+        expect(result.error?).to be(true)
+      end
     end
   end
 
   describe '#account' do
-    before do
-      stub_request(:get, account_url)
-        .with(headers: { 'Authorization' => 'Bearer test_api_key' })
-        .to_return(status: 200, body: account_response)
+    context 'with a successful response' do
+      before do
+        stub_request(:get, account_url)
+          .with(headers: { 'Authorization' => 'Bearer test_api_key' })
+          .to_return(status: 200, body: account_response)
+      end
+
+      it 'returns account info' do
+        account = client.account
+
+        expect(account).to be_a(Truelist::AccountInfo)
+        expect(account.email).to eq('you@company.com')
+        expect(account.plan).to eq('Pro')
+        expect(account.credits).to eq(9542)
+      end
     end
 
-    it 'returns account info' do
-      account = client.account
+    context 'with raise_on_error disabled (default)' do
+      it 'returns nil on timeout' do
+        stub_request(:get, account_url).to_timeout
 
-      expect(account).to be_a(Truelist::AccountInfo)
-      expect(account.email).to eq('you@company.com')
-      expect(account.plan).to eq('Pro')
-      expect(account.credits).to eq(9542)
+        expect(client.account).to be_nil
+      end
+
+      it 'returns nil on 500 error' do
+        stub_request(:get, account_url)
+          .to_return(status: 500, body: 'Internal Server Error')
+
+        expect(client.account).to be_nil
+      end
+
+      it 'returns nil on 429 rate limit' do
+        stub_request(:get, account_url)
+          .to_return(status: 429, body: 'Rate limit exceeded')
+
+        expect(client.account).to be_nil
+      end
+
+      it 'raises AuthenticationError on 401 even with raise_on_error disabled' do
+        stub_request(:get, account_url)
+          .to_return(status: 401, body: 'Unauthorized')
+
+        expect { client.account }.to raise_error(Truelist::AuthenticationError)
+      end
+    end
+
+    context 'with raise_on_error enabled' do
+      before do
+        Truelist.configuration.raise_on_error = true
+      end
+
+      it 'raises on timeout' do
+        stub_request(:get, account_url).to_timeout
+
+        expect { client.account }.to raise_error(StandardError)
+      end
+
+      it 'raises RateLimitError on 429' do
+        stub_request(:get, account_url)
+          .to_return(status: 429, body: 'Rate limit exceeded')
+
+        expect { client.account }.to raise_error(Truelist::RateLimitError)
+      end
+
+      it 'raises ApiError on 500' do
+        stub_request(:get, account_url)
+          .to_return(status: 500, body: 'Internal Server Error')
+
+        expect { client.account }.to raise_error(Truelist::ApiError)
+      end
+
+      it 'raises AuthenticationError on 401' do
+        stub_request(:get, account_url)
+          .to_return(status: 401, body: 'Unauthorized')
+
+        expect { client.account }.to raise_error(Truelist::AuthenticationError)
+      end
     end
   end
 

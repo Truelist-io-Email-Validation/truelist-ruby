@@ -6,8 +6,16 @@ RSpec.describe Truelist::Configuration do
   describe 'defaults' do
     it 'has nil api_key by default' do
       allow(ENV).to receive(:fetch).with('TRUELIST_API_KEY', nil).and_return(nil)
+      allow(ENV).to receive(:fetch).with('TRUELIST_FORM_API_KEY', nil).and_return(nil)
       fresh_config = described_class.new
       expect(fresh_config.api_key).to be_nil
+    end
+
+    it 'has nil form_api_key by default' do
+      allow(ENV).to receive(:fetch).with('TRUELIST_API_KEY', nil).and_return(nil)
+      allow(ENV).to receive(:fetch).with('TRUELIST_FORM_API_KEY', nil).and_return(nil)
+      fresh_config = described_class.new
+      expect(fresh_config.form_api_key).to be_nil
     end
 
     it 'has the correct base_url' do
@@ -36,6 +44,25 @@ RSpec.describe Truelist::Configuration do
     it 'raises Truelist::AuthenticationError when api_key is nil' do
       config.api_key = nil
       expect { config.api_key! }.to raise_error(Truelist::AuthenticationError, /API key is not configured/)
+    end
+  end
+
+  describe '#form_api_key!' do
+    it 'returns the form_api_key when set' do
+      config.form_api_key = 'my_form_key'
+      expect(config.form_api_key!).to eq('my_form_key')
+    end
+
+    it 'falls back to api_key when form_api_key is nil' do
+      config.form_api_key = nil
+      config.api_key = 'my_api_key'
+      expect(config.form_api_key!).to eq('my_api_key')
+    end
+
+    it 'raises Truelist::AuthenticationError when both keys are nil' do
+      config.form_api_key = nil
+      config.api_key = nil
+      expect { config.form_api_key! }.to raise_error(Truelist::AuthenticationError, /form API key is not configured/)
     end
   end
 

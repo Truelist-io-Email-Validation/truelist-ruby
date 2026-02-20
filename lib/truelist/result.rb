@@ -17,8 +17,14 @@ module Truelist
       freeze
     end
 
-    def valid?
+    def valid?(allow_risky: false)
+      return %w[valid risky].include?(state) if allow_risky
+
       state == 'valid'
+    end
+
+    def deliverable?(allow_risky: true)
+      valid?(allow_risky: allow_risky)
     end
 
     def invalid?
