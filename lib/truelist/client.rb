@@ -6,9 +6,8 @@ require 'json'
 
 module Truelist
   class Client
-    def initialize(api_key: nil, form_api_key: nil, **options)
+    def initialize(api_key: nil, **options)
       @api_key = api_key
-      @form_api_key = form_api_key
       @base_url = options[:base_url]
       @timeout = options[:timeout]
       @max_retries = options[:max_retries]
@@ -16,22 +15,9 @@ module Truelist
     end
 
     def validate(email)
-      uri = URI("#{base_url}/api/v1/verify")
-      body = JSON.generate(email: email)
+      uri = URI("#{base_url}/api/v1/verify_inline?email=#{URI.encode_www_form_component(email)}")
 
-      response = request_with_retries(:post, uri, body)
-      parse_validation_response(email, response)
-    rescue Truelist::AuthenticationError
-      raise
-    rescue StandardError => e
-      handle_error(email, e)
-    end
-
-    def form_validate(email)
-      uri = URI("#{base_url}/api/v1/form_verify")
-      body = JSON.generate(email: email)
-
-      response = request_with_retries(:post, uri, body, auth_key: form_api_key)
+      response = request_with_retries(:post, uri)
       parse_validation_response(email, response)
     rescue Truelist::AuthenticationError
       raise
@@ -40,7 +26,7 @@ module Truelist
     end
 
     def account
-      uri = URI("#{base_url}/api/v1/account")
+      uri = URI("#{base_url}/me")
 
       response = request_with_retries(:get, uri)
       parse_account_response(response)
@@ -56,7 +42,6 @@ module Truelist
 
     def config = Truelist.configuration
     def api_key = @api_key || config.api_key!
-    def form_api_key = @form_api_key || config.form_api_key!
     def base_url = @base_url || config.base_url
     def timeout = @timeout || config.timeout
     def max_retries = @max_retries || config.max_retries
@@ -67,12 +52,12 @@ module Truelist
       config.raise_on_error
     end
 
-    def request_with_retries(method, uri, body = nil, auth_key: nil)
+    def request_with_retries(method, uri, auth_key: nil)
       retries = 0
       key = auth_key || api_key
 
       loop do
-        response = perform_request(method, uri, body, auth_key: key)
+        response = perform_request(method, uri, auth_key: key)
         check_authentication!(response)
 
         return response if response.code.to_i < 429 || retries >= max_retries
@@ -101,10 +86,10 @@ module Truelist
       (2**retry_count) * 0.1
     end
 
-    def perform_request(method, uri, body = nil, auth_key: nil)
+    def perform_request(method, uri, auth_key: nil)
       http = build_http(uri)
 
-      request = build_request(method, uri, body, auth_key: auth_key || api_key)
+      request = build_request(method, uri, auth_key: auth_key || api_key)
       http.request(request)
     end
 
@@ -116,7 +101,7 @@ module Truelist
       http
     end
 
-    def build_request(method, uri, body = nil, auth_key: nil)
+    def build_request(method, uri, auth_key: nil)
       request = case method
                 when :get then Net::HTTP::Get.new(uri)
                 when :post then Net::HTTP::Post.new(uri)
@@ -126,7 +111,6 @@ module Truelist
       request['Content-Type'] = 'application/json'
       request['Accept'] = 'application/json'
       request['User-Agent'] = "truelist-ruby/#{Truelist::VERSION}"
-      request.body = body if body
 
       request
     end
@@ -145,20 +129,24 @@ module Truelist
       end
     end
 
-    def parse_success(email, body)
+    def parse_success(email_input, body)
       data = JSON.parse(body)
+      email_data = data['emails']&.first || {}
 
       Result.new(
-        email: email,
-        state: data['state'] || 'unknown',
-        sub_state: data['sub_state'],
-        suggestion: data['suggestion'],
-        free_email: data['free_email'] || false,
-        role: data['role'] || false,
-        disposable: data['disposable'] || false
+        email: email_data['address'] || email_input,
+        state: email_data['email_state'] || 'unknown',
+        sub_state: email_data['email_sub_state'],
+        suggestion: email_data['did_you_mean'],
+        domain: email_data['domain'],
+        canonical: email_data['canonical'],
+        mx_record: email_data['mx_record'],
+        first_name: email_data['first_name'],
+        last_name: email_data['last_name'],
+        verified_at: email_data['verified_at']
       )
     rescue JSON::ParserError => e
-      handle_error(email, e)
+      handle_error(email_input, e)
     end
 
     def parse_account_response(response)
@@ -169,8 +157,11 @@ module Truelist
         data = JSON.parse(response.body)
         AccountInfo.new(
           email: data['email'],
-          plan: data['plan'],
-          credits: data['credits']
+          name: data['name'],
+          uuid: data['uuid'],
+          time_zone: data['time_zone'],
+          is_admin_role: data['is_admin_role'],
+          payment_plan: data.dig('account', 'payment_plan')
         )
       when 429
         raise Truelist::RateLimitError, 'Rate limit exceeded'

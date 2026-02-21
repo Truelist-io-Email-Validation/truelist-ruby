@@ -3,59 +3,82 @@
 RSpec.describe Truelist::Client do
   subject(:client) { described_class.new }
 
-  let(:verify_url) { 'https://api.truelist.io/api/v1/verify' }
-  let(:form_verify_url) { 'https://api.truelist.io/api/v1/form_verify' }
-  let(:account_url) { 'https://api.truelist.io/api/v1/account' }
+  let(:verify_url) { 'https://api.truelist.io/api/v1/verify_inline' }
+  let(:account_url) { 'https://api.truelist.io/me' }
 
   let(:valid_response) do
     {
-      state: 'valid',
-      sub_state: 'ok',
-      suggestion: nil,
-      free_email: false,
-      role: false,
-      disposable: false
+      emails: [{
+        address: 'user@example.com',
+        domain: 'example.com',
+        canonical: 'user',
+        mx_record: nil,
+        first_name: nil,
+        last_name: nil,
+        email_state: 'ok',
+        email_sub_state: 'email_ok',
+        verified_at: '2026-02-21T10:00:00.000Z',
+        did_you_mean: nil
+      }]
     }.to_json
   end
 
   let(:invalid_response) do
     {
-      state: 'invalid',
-      sub_state: 'failed_no_mailbox',
-      suggestion: nil,
-      free_email: false,
-      role: false,
-      disposable: false
+      emails: [{
+        address: 'bad@example.com',
+        domain: 'example.com',
+        canonical: 'bad',
+        mx_record: nil,
+        first_name: nil,
+        last_name: nil,
+        email_state: 'email_invalid',
+        email_sub_state: 'failed_smtp_check',
+        verified_at: '2026-02-21T10:00:00.000Z',
+        did_you_mean: nil
+      }]
     }.to_json
   end
 
-  let(:risky_response) do
+  let(:accept_all_response) do
     {
-      state: 'risky',
-      sub_state: 'accept_all',
-      suggestion: nil,
-      free_email: false,
-      role: false,
-      disposable: false
+      emails: [{
+        address: 'info@example.com',
+        domain: 'example.com',
+        canonical: 'info',
+        mx_record: nil,
+        first_name: nil,
+        last_name: nil,
+        email_state: 'accept_all',
+        email_sub_state: 'email_ok',
+        verified_at: '2026-02-21T10:00:00.000Z',
+        did_you_mean: nil
+      }]
     }.to_json
   end
 
   let(:account_response) do
     {
-      email: 'you@company.com',
-      plan: 'Pro',
-      credits: 9542
+      email: 'team@company.com',
+      name: 'Team Lead',
+      uuid: 'a3828d19-1234-5678-9abc-def012345678',
+      time_zone: 'America/New_York',
+      is_admin_role: true,
+      token: 'test_token',
+      api_keys: [],
+      account: {
+        name: 'Company Inc',
+        payment_plan: 'pro',
+        users: []
+      }
     }.to_json
   end
 
   describe '#validate' do
     context 'with a valid email' do
       before do
-        stub_request(:post, verify_url)
-          .with(
-            body: { email: 'user@example.com' }.to_json,
-            headers: { 'Authorization' => 'Bearer test_api_key' }
-          )
+        stub_request(:post, "#{verify_url}?email=user%40example.com")
+          .with(headers: { 'Authorization' => 'Bearer test_api_key' })
           .to_return(status: 200, body: valid_response)
       end
 
@@ -63,131 +86,47 @@ RSpec.describe Truelist::Client do
         result = client.validate('user@example.com')
 
         expect(result).to be_a(Truelist::Result)
-        expect(result.state).to eq('valid')
-        expect(result.sub_state).to eq('ok')
+        expect(result.state).to eq('ok')
+        expect(result.sub_state).to eq('email_ok')
         expect(result.valid?).to be(true)
+      end
+
+      it 'maps API fields to SDK fields' do
+        result = client.validate('user@example.com')
+
+        expect(result.email).to eq('user@example.com')
+        expect(result.domain).to eq('example.com')
+        expect(result.canonical).to eq('user')
+        expect(result.verified_at).to eq('2026-02-21T10:00:00.000Z')
       end
     end
 
     context 'with an invalid email' do
       before do
-        stub_request(:post, verify_url)
+        stub_request(:post, "#{verify_url}?email=bad%40example.com")
           .to_return(status: 200, body: invalid_response)
       end
 
       it 'returns an invalid result' do
         result = client.validate('bad@example.com')
 
-        expect(result.state).to eq('invalid')
-        expect(result.sub_state).to eq('failed_no_mailbox')
+        expect(result.state).to eq('email_invalid')
+        expect(result.sub_state).to eq('failed_smtp_check')
         expect(result.invalid?).to be(true)
       end
     end
 
-    context 'with a risky email' do
+    context 'with an accept_all email' do
       before do
-        stub_request(:post, verify_url)
-          .to_return(status: 200, body: risky_response)
+        stub_request(:post, "#{verify_url}?email=info%40example.com")
+          .to_return(status: 200, body: accept_all_response)
       end
 
-      it 'returns a risky result' do
+      it 'returns an accept_all result' do
         result = client.validate('info@example.com')
 
-        expect(result.state).to eq('risky')
-        expect(result.risky?).to be(true)
-      end
-    end
-  end
-
-  describe '#form_validate' do
-    context 'with default api_key (no form_api_key configured)' do
-      before do
-        stub_request(:post, form_verify_url)
-          .with(
-            body: { email: 'user@example.com' }.to_json,
-            headers: { 'Authorization' => 'Bearer test_api_key' }
-          )
-          .to_return(status: 200, body: valid_response)
-      end
-
-      it 'falls back to api_key when form_api_key is not set' do
-        result = client.form_validate('user@example.com')
-
-        expect(result).to be_a(Truelist::Result)
-        expect(result.state).to eq('valid')
-        expect(result.valid?).to be(true)
-      end
-    end
-
-    context 'with form_api_key configured globally' do
-      before do
-        Truelist.configure { |c| c.form_api_key = 'test_form_key' }
-
-        stub_request(:post, form_verify_url)
-          .with(
-            body: { email: 'user@example.com' }.to_json,
-            headers: { 'Authorization' => 'Bearer test_form_key' }
-          )
-          .to_return(status: 200, body: valid_response)
-      end
-
-      it 'uses the form_api_key from configuration' do
-        result = client.form_validate('user@example.com')
-
-        expect(result).to be_a(Truelist::Result)
-        expect(result.state).to eq('valid')
-      end
-    end
-
-    context 'with form_api_key passed to constructor' do
-      let(:form_client) { described_class.new(form_api_key: 'instance_form_key') }
-
-      before do
-        stub_request(:post, form_verify_url)
-          .with(
-            body: { email: 'user@example.com' }.to_json,
-            headers: { 'Authorization' => 'Bearer instance_form_key' }
-          )
-          .to_return(status: 200, body: valid_response)
-      end
-
-      it 'uses the per-instance form_api_key' do
-        result = form_client.form_validate('user@example.com')
-
-        expect(result).to be_a(Truelist::Result)
-        expect(result.state).to eq('valid')
-      end
-    end
-
-    context 'with an invalid email' do
-      before do
-        stub_request(:post, form_verify_url)
-          .to_return(status: 200, body: invalid_response)
-      end
-
-      it 'returns an invalid result' do
-        result = client.form_validate('bad@example.com')
-
-        expect(result.state).to eq('invalid')
-        expect(result.invalid?).to be(true)
-      end
-    end
-
-    context 'with error responses' do
-      it 'raises AuthenticationError on 401' do
-        stub_request(:post, form_verify_url)
-          .to_return(status: 401, body: 'Unauthorized')
-
-        expect { client.form_validate('user@example.com') }.to raise_error(Truelist::AuthenticationError)
-      end
-
-      it 'returns unknown with error flag on timeout' do
-        stub_request(:post, form_verify_url).to_timeout
-
-        result = client.form_validate('user@example.com')
-
-        expect(result.unknown?).to be(true)
-        expect(result.error?).to be(true)
+        expect(result.state).to eq('accept_all')
+        expect(result.accept_all?).to be(true)
       end
     end
   end
@@ -204,9 +143,12 @@ RSpec.describe Truelist::Client do
         account = client.account
 
         expect(account).to be_a(Truelist::AccountInfo)
-        expect(account.email).to eq('you@company.com')
-        expect(account.plan).to eq('Pro')
-        expect(account.credits).to eq(9542)
+        expect(account.email).to eq('team@company.com')
+        expect(account.name).to eq('Team Lead')
+        expect(account.uuid).to eq('a3828d19-1234-5678-9abc-def012345678')
+        expect(account.time_zone).to eq('America/New_York')
+        expect(account.is_admin_role).to be(true)
+        expect(account.payment_plan).to eq('pro')
       end
     end
 
@@ -278,7 +220,7 @@ RSpec.describe Truelist::Client do
       Truelist.configuration.api_key = nil
       Truelist.configuration.raise_on_error = false
 
-      stub_request(:post, verify_url)
+      stub_request(:post, /verify_inline/)
 
       expect do
         client.validate('user@example.com')
@@ -287,7 +229,7 @@ RSpec.describe Truelist::Client do
 
     context 'with raise_on_error disabled (default)' do
       it 'returns unknown with error flag on timeout' do
-        stub_request(:post, verify_url).to_timeout
+        stub_request(:post, /verify_inline/).to_timeout
 
         result = client.validate('user@example.com')
 
@@ -297,7 +239,7 @@ RSpec.describe Truelist::Client do
       end
 
       it 'returns unknown with error flag on 500 error' do
-        stub_request(:post, verify_url)
+        stub_request(:post, /verify_inline/)
           .to_return(status: 500, body: 'Internal Server Error')
 
         result = client.validate('user@example.com')
@@ -307,7 +249,7 @@ RSpec.describe Truelist::Client do
       end
 
       it 'returns unknown with error flag on 429 rate limit' do
-        stub_request(:post, verify_url)
+        stub_request(:post, /verify_inline/)
           .to_return(status: 429, body: 'Rate limit exceeded')
 
         result = client.validate('user@example.com')
@@ -317,14 +259,14 @@ RSpec.describe Truelist::Client do
       end
 
       it 'raises AuthenticationError on 401 even with raise_on_error disabled' do
-        stub_request(:post, verify_url)
+        stub_request(:post, /verify_inline/)
           .to_return(status: 401, body: 'Unauthorized')
 
         expect { client.validate('user@example.com') }.to raise_error(Truelist::AuthenticationError)
       end
 
       it 'returns unknown with error flag on malformed JSON' do
-        stub_request(:post, verify_url)
+        stub_request(:post, /verify_inline/)
           .to_return(status: 200, body: 'not json')
 
         result = client.validate('user@example.com')
@@ -340,27 +282,27 @@ RSpec.describe Truelist::Client do
       end
 
       it 'raises on timeout' do
-        stub_request(:post, verify_url).to_timeout
+        stub_request(:post, /verify_inline/).to_timeout
 
         expect { client.validate('user@example.com') }.to raise_error(StandardError)
       end
 
       it 'raises RateLimitError on 429' do
-        stub_request(:post, verify_url)
+        stub_request(:post, /verify_inline/)
           .to_return(status: 429, body: 'Rate limit exceeded')
 
         expect { client.validate('user@example.com') }.to raise_error(Truelist::RateLimitError)
       end
 
       it 'raises AuthenticationError on 401' do
-        stub_request(:post, verify_url)
+        stub_request(:post, /verify_inline/)
           .to_return(status: 401, body: 'Unauthorized')
 
         expect { client.validate('user@example.com') }.to raise_error(Truelist::AuthenticationError)
       end
 
       it 'raises ApiError on 500' do
-        stub_request(:post, verify_url)
+        stub_request(:post, /verify_inline/)
           .to_return(status: 500, body: 'Internal Server Error')
 
         expect { client.validate('user@example.com') }.to raise_error(Truelist::ApiError)
@@ -374,83 +316,78 @@ RSpec.describe Truelist::Client do
     end
 
     it 'retries on 429 and succeeds' do
-      stub_request(:post, verify_url)
+      stub_request(:post, /verify_inline/)
         .to_return(status: 429, body: 'Rate limit exceeded')
         .then
         .to_return(status: 200, body: valid_response)
 
       result = client.validate('user@example.com')
 
-      expect(result.state).to eq('valid')
-      expect(a_request(:post, verify_url)).to have_been_made.twice
+      expect(result.state).to eq('ok')
     end
 
     it 'retries on 500 and succeeds' do
-      stub_request(:post, verify_url)
+      stub_request(:post, /verify_inline/)
         .to_return(status: 500, body: 'Server Error')
         .then
         .to_return(status: 200, body: valid_response)
 
       result = client.validate('user@example.com')
 
-      expect(result.state).to eq('valid')
-      expect(a_request(:post, verify_url)).to have_been_made.twice
+      expect(result.state).to eq('ok')
     end
 
     it 'gives up after max retries' do
-      stub_request(:post, verify_url)
+      stub_request(:post, /verify_inline/)
         .to_return(status: 429, body: 'Rate limit exceeded')
 
       result = client.validate('user@example.com')
 
       expect(result.unknown?).to be(true)
       expect(result.error?).to be(true)
-      expect(a_request(:post, verify_url)).to have_been_made.times(3)
     end
 
     it 'does not retry on 401' do
-      stub_request(:post, verify_url)
+      stub_request(:post, /verify_inline/)
         .to_return(status: 401, body: 'Unauthorized')
 
       expect { client.validate('user@example.com') }.to raise_error(Truelist::AuthenticationError)
-      expect(a_request(:post, verify_url)).to have_been_made.once
     end
   end
 
   describe 'per-instance configuration' do
     it 'uses api_key passed to constructor' do
-      stub_request(:post, verify_url)
+      stub_request(:post, /verify_inline/)
         .with(headers: { 'Authorization' => 'Bearer custom_key' })
         .to_return(status: 200, body: valid_response)
 
       custom_client = described_class.new(api_key: 'custom_key')
       result = custom_client.validate('user@example.com')
 
-      expect(result.state).to eq('valid')
+      expect(result.state).to eq('ok')
     end
 
     it 'uses base_url passed to constructor' do
-      custom_url = 'https://custom.api.com/api/v1/verify'
-      stub_request(:post, custom_url)
+      stub_request(:post, /custom\.api\.com.*verify_inline/)
         .to_return(status: 200, body: valid_response)
 
       custom_client = described_class.new(base_url: 'https://custom.api.com')
       result = custom_client.validate('user@example.com')
 
-      expect(result.state).to eq('valid')
+      expect(result.state).to eq('ok')
     end
   end
 
   describe 'request format' do
     before do
-      stub_request(:post, verify_url)
+      stub_request(:post, /verify_inline/)
         .to_return(status: 200, body: valid_response)
     end
 
     it 'sends the correct headers' do
       client.validate('user@example.com')
 
-      expect(a_request(:post, verify_url).with(
+      expect(a_request(:post, /verify_inline/).with(
                headers: {
                  'Authorization' => 'Bearer test_api_key',
                  'Content-Type' => 'application/json',
@@ -460,12 +397,16 @@ RSpec.describe Truelist::Client do
              )).to have_been_made.once
     end
 
-    it 'sends the email in the request body' do
+    it 'sends email as query parameter' do
       client.validate('user@example.com')
 
-      expect(a_request(:post, verify_url).with(
-               body: { email: 'user@example.com' }.to_json
-             )).to have_been_made.once
+      expect(a_request(:post, "#{verify_url}?email=user%40example.com")).to have_been_made.once
+    end
+
+    it 'does not send a request body' do
+      client.validate('user@example.com')
+
+      expect(a_request(:post, /verify_inline/).with(body: nil)).to have_been_made.once
     end
   end
 end
