@@ -2,25 +2,29 @@
 
 module Truelist
   class Result
-    attr_reader :email, :state, :sub_state, :suggestion, :free_email, :role, :disposable, :error
+    attr_reader :email, :state, :sub_state, :suggestion, :domain, :canonical, :mx_record,
+                :first_name, :last_name, :verified_at, :error
 
-    def initialize(email:, state:, sub_state: nil, suggestion: nil, free_email: false, role: false, disposable: false,
-                   error: false)
+    def initialize(email:, state:, sub_state: nil, suggestion: nil, domain: nil, canonical: nil, mx_record: nil,
+                   first_name: nil, last_name: nil, verified_at: nil, error: false)
       @email = email
       @state = state.to_s
       @sub_state = sub_state&.to_s
       @suggestion = suggestion
-      @free_email = free_email
-      @role = role
-      @disposable = disposable
+      @domain = domain
+      @canonical = canonical
+      @mx_record = mx_record
+      @first_name = first_name
+      @last_name = last_name
+      @verified_at = verified_at
       @error = error
       freeze
     end
 
     def valid?(allow_risky: false)
-      return %w[valid risky].include?(state) if allow_risky
+      return %w[ok accept_all].include?(state) if allow_risky
 
-      state == 'valid'
+      state == 'ok'
     end
 
     def deliverable?(allow_risky: true)
@@ -28,27 +32,23 @@ module Truelist
     end
 
     def invalid?
-      state == 'invalid'
+      state == 'email_invalid'
     end
 
-    def risky?
-      state == 'risky'
+    def accept_all?
+      state == 'accept_all'
     end
 
     def unknown?
       state == 'unknown'
     end
 
-    def free_email?
-      @free_email
+    def disposable?
+      sub_state == 'is_disposable'
     end
 
     def role?
-      @role
-    end
-
-    def disposable?
-      @disposable
+      sub_state == 'is_role'
     end
 
     def error?

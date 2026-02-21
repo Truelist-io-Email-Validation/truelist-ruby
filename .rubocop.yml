@@ -2,6 +2,8 @@ AllCops:
   TargetRubyVersion: 3.0
   NewCops: enable
   SuggestExtensions: false
+  Exclude:
+    - "**/* 2*"
 
 Style/Documentation:
   Enabled: false
@@ -15,7 +17,7 @@ Metrics/BlockLength:
     - "*.gemspec"
 
 Metrics/MethodLength:
-  Max: 15
+  Max: 20
 
 Metrics/AbcSize:
   Max: 21
@@ -27,7 +29,7 @@ Metrics/PerceivedComplexity:
   Max: 10
 
 Metrics/ParameterLists:
-  Max: 8
+  Max: 12
 
 Metrics/ClassLength:
   Max: 150

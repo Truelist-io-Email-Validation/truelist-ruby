@@ -40,52 +40,32 @@ end
 # Validate an email
 result = Truelist.validate("user@example.com")
 result.valid?  # => true
-result.state   # => "valid"
+result.state   # => "ok"
 ```
 
 ## Client Usage
 
-### Validate an email (server endpoint)
+### Validate an email
 
 ```ruby
 client = Truelist::Client.new(api_key: "your-api-key")
 
 result = client.validate("user@example.com")
-result.state       # => "valid"
-result.sub_state   # => "ok"
+result.state       # => "ok"
+result.sub_state   # => "email_ok"
 result.valid?      # => true
-result.free_email? # => true
-```
-
-### Form validation (frontend endpoint)
-
-For form-based validation with different rate limits (60 req/min). This endpoint uses a separate "form API key" that is safe to expose in browser-side code:
-
-```ruby
-# Configure a form-specific API key
-Truelist.configure do |config|
-  config.api_key = "your-server-api-key"
-  config.form_api_key = "your-form-api-key"  # defaults to ENV["TRUELIST_FORM_API_KEY"]
-end
-
-result = client.form_validate("user@example.com")
-result.valid?  # => true
-```
-
-If `form_api_key` is not set, `form_validate` falls back to the regular `api_key`. You can also pass it per-client:
-
-```ruby
-client = Truelist::Client.new(form_api_key: "your-form-api-key")
-result = client.form_validate("user@example.com")
+result.domain      # => "example.com"
+result.verified_at # => "2026-02-21T10:00:00.000Z"
 ```
 
 ### Account info
 
 ```ruby
 account = client.account
-account.email    # => "you@company.com"
-account.plan     # => "Pro"
-account.credits  # => 9542
+account.email        # => "you@company.com"
+account.name         # => "Team Lead"
+account.payment_plan # => "pro"
+account.admin?       # => true
 ```
 
 The `account` method respects `raise_on_error`. When disabled (default), transient errors (429, 5xx, timeouts) return `nil` instead of raising. Authentication errors (401) always raise regardless of this setting.
@@ -96,7 +76,6 @@ Read `TRUELIST_API_KEY` from your environment automatically:
 
 ```ruby
 result = Truelist.validate("user@example.com")
-result = Truelist.form_validate("user@example.com")
 ```
 
 ## Configuration
@@ -106,12 +85,6 @@ Truelist.configure do |config|
   # Your Truelist API key (required).
   # Defaults to ENV["TRUELIST_API_KEY"].
   config.api_key = ENV["TRUELIST_API_KEY"]
-
-  # Your Truelist form API key (optional).
-  # Used by form_validate for browser-safe validation.
-  # Falls back to api_key if not set.
-  # Defaults to ENV["TRUELIST_FORM_API_KEY"].
-  config.form_api_key = ENV["TRUELIST_FORM_API_KEY"]
 
   # API base URL. Change only for testing or proxying.
   config.base_url = "https://api.truelist.io"
@@ -134,7 +107,6 @@ You can also pass configuration per-client:
 ```ruby
 client = Truelist::Client.new(
   api_key: "different-key",
-  form_api_key: "different-form-key",
   base_url: "https://custom.api.com",
   timeout: 30,
   max_retries: 5
@@ -181,44 +153,60 @@ The `Truelist::Result` is a frozen data object with the following attributes:
 | Attribute | Type | Description |
 |-----------|------|-------------|
 | `email` | String | The email that was validated |
-| `state` | String | `"valid"`, `"invalid"`, `"risky"`, or `"unknown"` |
+| `state` | String | `"ok"`, `"email_invalid"`, `"accept_all"`, or `"unknown"` |
 | `sub_state` | String | Detailed sub-state (see below) |
 | `suggestion` | String/nil | Suggested correction, if available |
-| `free_email` | Boolean | Whether it's a free email provider |
-| `role` | Boolean | Whether it's a role address (info@, admin@) |
-| `disposable` | Boolean | Whether it's a disposable/temporary address |
+| `domain` | String/nil | Domain of the email address |
+| `canonical` | String/nil | Canonical part of the email |
+| `mx_record` | String/nil | MX record for the domain |
+| `first_name` | String/nil | First name associated with the email |
+| `last_name` | String/nil | Last name associated with the email |
+| `verified_at` | String/nil | Timestamp of verification |
 | `error` | Boolean | Whether an API error occurred |
 
 ### Predicates
 
 | Method | Returns true when |
 |--------|-------------------|
-| `valid?` | State is `"valid"` |
-| `valid?(allow_risky: true)` | State is `"valid"` or `"risky"` |
-| `deliverable?` | State is `"valid"` or `"risky"` (alias for `valid?(allow_risky: true)`) |
-| `deliverable?(allow_risky: false)` | State is `"valid"` only |
-| `invalid?` | State is `"invalid"` |
-| `risky?` | State is `"risky"` |
+| `valid?` | State is `"ok"` |
+| `valid?(allow_risky: true)` | State is `"ok"` or `"accept_all"` |
+| `deliverable?` | State is `"ok"` or `"accept_all"` (alias for `valid?(allow_risky: true)`) |
+| `deliverable?(allow_risky: false)` | State is `"ok"` only |
+| `invalid?` | State is `"email_invalid"` |
+| `accept_all?` | State is `"accept_all"` |
 | `unknown?` | State is `"unknown"` |
-| `free_email?` | Email is from a free provider |
-| `role?` | Email is a role address |
-| `disposable?` | Email is disposable/temporary |
+| `disposable?` | Sub-state is `"is_disposable"` |
+| `role?` | Sub-state is `"is_role"` |
 | `error?` | An API error occurred |
 
 ### Sub-states
 
 | Sub-state | Meaning |
 |-----------|---------|
-| `ok` | Email is valid and deliverable |
-| `accept_all` | Domain accepts all emails (risky) |
-| `disposable_address` | Disposable/temporary email |
-| `role_address` | Role-based address (info@, admin@) |
-| `failed_mx_check` | Domain has no mail server |
-| `failed_spam_trap` | Known spam trap address |
-| `failed_no_mailbox` | Mailbox does not exist |
-| `failed_greylisted` | Server temporarily rejected (greylisting) |
-| `failed_syntax_check` | Email format is invalid |
-| `unknown` | Could not determine status |
+| `email_ok` | Email is valid and deliverable |
+| `is_disposable` | Disposable/temporary email |
+| `is_role` | Role-based address (info@, admin@) |
+| `failed_smtp_check` | SMTP check failed |
+| `unknown_error` | Could not determine status |
+
+## Account Info Object
+
+The `Truelist::AccountInfo` is a frozen data object:
+
+| Attribute | Type | Description |
+|-----------|------|-------------|
+| `email` | String | Account email |
+| `name` | String | Account holder name |
+| `uuid` | String | Account UUID |
+| `time_zone` | String | Account time zone |
+| `is_admin_role` | Boolean | Whether user is admin |
+| `payment_plan` | String | Current payment plan |
+
+### Predicates
+
+| Method | Returns true when |
+|--------|-------------------|
+| `admin?` | User has admin role |
 
 ## For Rails Users
 
@@ -241,17 +229,23 @@ require "webmock/rspec"
 
 RSpec.configure do |config|
   config.before do
-    stub_request(:post, "https://api.truelist.io/api/v1/verify")
+    stub_request(:post, %r{https://api\.truelist\.io/api/v1/verify_inline})
       .to_return(
         status: 200,
-        body: { state: "valid", sub_state: "ok" }.to_json,
-        headers: { "Content-Type" => "application/json" }
-      )
-
-    stub_request(:post, "https://api.truelist.io/api/v1/form_verify")
-      .to_return(
-        status: 200,
-        body: { state: "valid", sub_state: "ok" }.to_json,
+        body: {
+          emails: [{
+            address: "user@example.com",
+            domain: "example.com",
+            canonical: "user",
+            mx_record: nil,
+            first_name: nil,
+            last_name: nil,
+            email_state: "ok",
+            email_sub_state: "email_ok",
+            verified_at: "2026-02-21T10:00:00.000Z",
+            did_you_mean: nil
+          }]
+        }.to_json,
         headers: { "Content-Type" => "application/json" }
       )
   end
@@ -262,7 +256,7 @@ Or stub at the client level:
 
 ```ruby
 allow(Truelist::Client).to receive(:new).and_return(
-  instance_double(Truelist::Client, validate: Truelist::Result.new(email: "user@example.com", state: "valid"))
+  instance_double(Truelist::Client, validate: Truelist::Result.new(email: "user@example.com", state: "ok"))
 )
 ```
 
