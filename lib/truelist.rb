@@ -24,9 +24,5 @@ module Truelist
     def validate(email)
       Client.new.validate(email)
     end
-
-    def form_validate(email)
-      Client.new.form_validate(email)
-    end
   end
 end
